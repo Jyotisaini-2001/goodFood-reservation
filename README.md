@@ -1,225 +1,163 @@
 # GoodFoods Reservation Agent
 
-Cairn Host is a conversational reservation assistant for GoodFoods, a multi-location restaurant group in Bengaluru. A guest describes an occasion, neighborhood, cuisine, or party size in plain language. The model decides what to do, calls tools for real inventory, and books, changes, or cancels a table. The agent is written from scratch (HTTP client + tool loop). It does not use LangChain.
+Conversational AI for **GoodFoods**, a multi-location restaurant chain. Guests find, compare, and book tables by chat. Built end-to-end for the restaurant reservation challenge: business strategy + working agent (no LangChain).
 
-The business case lives in [`docs/USE_CASE.md`](docs/USE_CASE.md). This README is the operator guide.
+## Challenge requirements (what was asked)
 
-## Setup
+### Part 1 — Solution design & business strategy (40%)
 
-Requirements: Python 3.11+ (3.9 works for the local venv already created here) and an API key for any OpenAI-compatible chat endpoint that supports tool calling.
+Use-case document covering:
+
+- Goal / long-term goal / success criteria  
+- ~100-word use case  
+- End-user bot flow  
+- State transition diagram (Mermaid)  
+- Bot features (KBs, tools, languages, difficulty, integrations)  
+- Scale-up / rollout  
+- Key challenges, ROI, vertical expansion, competitive advantages  
+
+**Delivered in:** [`docs/USE_CASE.md`](docs/USE_CASE.md)
+
+### Part 2 — Technical implementation (60%)
+
+| Ask | Delivered |
+|-----|-----------|
+| Frontend (Streamlit or similar) | `app.py` — guest booking chat |
+| 50–100 restaurant locations | 80 seeded locations (cuisine, capacity, area, ambience, etc.) |
+| Recommendations | `recommend_restaurants` tool + ranking |
+| Small LLM via API (llama-class or similar) | OpenAI-compatible client; Groq / Gemini / any tool-calling host |
+| LLM determines intent (not hardcoded routing) | Agent tool-calling loop |
+| MCP / A2A or similar | MCP-style `tools/list` + `tools/call` (+ JSON-RPC shim) |
+| Build from scratch (no LangChain) | `httpx` + hand-rolled agent |
+
+## Quick start
 
 ```bash
-cd /Users/jyotisaini/Desktop/learn/goodfoods-reservation
+cd goodfoods-reservation   # or your local path
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
+cp .env.example .env       # add an API key
 python scripts/seed_restaurants.py
 streamlit run app.py
 ```
 
-The seed script writes `data/goodfoods.db` (80 locations), `data/restaurants.json`, and `data/policies.json`. Re-running it rebuilds the database and clears reservations.
+Open http://localhost:8501
 
 ### Environment
 
-| Variable | Required | Default | Purpose |
-|----------|----------|---------|---------|
-| `GEMINI_API_KEY` | One key is enough | — | Same key as Cairn. Uses Gemini's OpenAI-compatible endpoint |
-| `GOOGLE_API_KEY` | Alternative to the Gemini key | — | Accepted if `GEMINI_API_KEY` is unset |
-| `GROQ_API_KEY` | Alternative | — | Used only when no Gemini key is set |
-| `LLM_API_KEY` | Alternative | — | Explicit key. Pair it with `LLM_BASE_URL` and `LLM_MODEL` |
-| `LLM_BASE_URL` | No | Gemini or Groq URL, from which key is set | Chat completions base URL |
-| `LLM_MODEL` | No | `gemini-flash-lite-latest` or `llama-3.1-8b-instant` | Model id on that host |
-| `GOODFOODS_DB` | No | `data/goodfoods.db` | SQLite path |
-
-The same `GEMINI_API_KEY` Cairn uses works here. Cairn talks to Gemini through its native SDK. This app speaks the OpenAI chat format, so the key is sent to Google's OpenAI-compatible endpoint (`generativelanguage.googleapis.com/v1beta/openai`) with `gemini-flash-lite-latest`. That path was checked: the model replies and emits `recommend_restaurants` tool calls. Groq is optional. Any other OpenAI-compatible host works if you set `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL`.
-
-Examples:
+Set **one** of these in `.env`:
 
 ```bash
-# Gemini — same variable Cairn already has
-GEMINI_API_KEY=...
+# Groq (example used in this project)
+LLM_API_KEY=gsk_...
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_MODEL=openai/gpt-oss-20b
 
-# OpenAI
-LLM_API_KEY=sk-...
-LLM_BASE_URL=https://api.openai.com/v1
-LLM_MODEL=gpt-4o-mini
+# Or Gemini (OpenAI-compatible endpoint)
+# GEMINI_API_KEY=...
+# LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+# LLM_MODEL=gemini-flash-lite-latest
 
-# Local OpenAI-compatible server (vLLM, llama.cpp, Ollama's OpenAI shim)
-LLM_API_KEY=local
-LLM_BASE_URL=http://127.0.0.1:11434/v1
-LLM_MODEL=llama3.1:8b
+# Or any other OpenAI-compatible host
+# LLM_API_KEY=...
+# LLM_BASE_URL=https://api.openai.com/v1
+# LLM_MODEL=gpt-4o-mini
 ```
 
-The key is a password for the model provider. It is read from `.env` at startup and sent only as `Authorization: Bearer …` to that provider. It is listed in `.gitignore`. Inventory and bookings stay in local SQLite.
+| Variable | Purpose |
+|----------|---------|
+| `LLM_API_KEY` | Preferred explicit key (highest priority) |
+| `LLM_BASE_URL` | Chat completions base URL |
+| `LLM_MODEL` | Model id on that host |
+| `GROQ_API_KEY` | Used if `LLM_API_KEY` / Gemini keys are unset |
+| `GEMINI_API_KEY` / `GOOGLE_API_KEY` | Gemini fallback |
+| `GOODFOODS_DB` | Optional SQLite path (default `data/goodfoods.db`) |
 
-### Checks without a key
+Do not commit `.env`. Inventory and bookings stay in local SQLite.
 
-Tool behavior does not need a model:
+### Offline checks (no LLM key)
 
 ```bash
-source .venv/bin/activate
 python scripts/smoke_tools.py
 PYTHONPATH=src python -m pytest tests/ -q
 ```
 
-The Streamlit sidebar shows whether a key is loaded. Chat replies need a key. Search, recommend, and booking tools do not.
-
-## How the agent works
+## Architecture
 
 ```
 Guest (Streamlit)
-    → ReservationAgent
-        → ChatLLM  (OpenAI-compatible /chat/completions + tools)
-        → MCPToolServer.tools/call
-        → SQLite (restaurants, reservations) and policies.json
-    → reply + tool trace in the UI
+  → ReservationAgent
+      → ChatLLM (OpenAI-compatible /chat/completions + tools)
+      → MCPToolServer (tools/list · tools/call)
+      → SQLite restaurants + reservations, policies.json
+  → guest reply
 ```
 
-The model is not routed by keywords. Each turn it receives the system prompt, the conversation, and the tool schemas. It either answers or emits `tool_calls`. The loop runs those calls, appends the JSON results as `role: tool` messages, and asks the model again (up to 6 rounds).
+Intent is **not** keyword-routed. The model receives the system prompt, history, and tool schemas; it answers or emits `tool_calls`. The loop executes tools and continues (up to 6 rounds).
 
-Tools:
+### Tools
 
-| Tool | When the model should use it |
-|------|-------------------------------|
-| `recommend_restaurants` | Occasion or preferences (“date night”, “quiet”, “family of 6”) |
-| `search_restaurants` | Explicit filters (cuisine, area, capacity, dietary, price) |
-| `list_areas_and_cuisines` | “What areas / cuisines do you have?” |
-| `check_availability` | A chosen restaurant, date, and party size |
-| `create_reservation` | Name plus phone or email, after a free slot |
-| `get_reservation` | Lookup by `GF-……` code |
-| `modify_reservation` | Change date, time, or party size |
-| `cancel_reservation` | Cancel by code |
-| `lookup_policy` | Cancellation, kids, parking, dress code, max party |
-
-Ranking in `recommend_restaurants` is deterministic: rating, cuisine match, area match, capacity, ambience, dietary tags, and a small occasion map (date → romantic, family → family, business → quiet). The model explains those reasons; it does not invent venues.
-
-Capacity is soft: confirmed `party_size` values for the same restaurant, date, and time are summed and compared with the location’s seating capacity.
+| Tool | Role |
+|------|------|
+| `recommend_restaurants` | Ranked suggestions with reasons |
+| `search_restaurants` | Filter by cuisine, area, capacity, etc. |
+| `list_areas_and_cuisines` | Catalog overview |
+| `check_availability` | Open slots for date + party size |
+| `create_reservation` | Book + confirmation code (`GF-……`) |
+| `get_reservation` / `modify_reservation` / `cancel_reservation` | Lifecycle |
+| `lookup_policy` | Cancellation, parking, dress code, etc. |
 
 ## Prompt engineering
 
-The system prompt is in `src/goodfoods/agent/prompts.py`. Design choices:
+System prompt: `src/goodfoods/agent/prompts.py`
 
-1. **Role, not a script.** The model is “Cairn Host,” a concierge for ~80 Bengaluru outlets. The prompt states the job (discover, recommend, book, change, cancel) and leaves intent to the tool schemas.
-2. **Grounding rule.** Restaurant names, slots, and confirmation codes must come from tool results. This is the main guard against hallucinated bookings.
-3. **Tool preference, not a router.** Recommend for occasions; search for filters; list areas when the catalog itself is the question. The model still chooses. There is no `if "book" in text` branch.
-4. **Booking checklist.** Before `create_reservation`, the prompt requires restaurant, `YYYY-MM-DD`, `HH:MM`, party size, guest name, and phone or email. At most one or two questions per turn, so the chat does not become a form.
-5. **Date grounding.** `build_system_prompt()` appends today’s date so “Saturday” and “tomorrow” can be resolved before a tool call.
-6. **Recovery.** A full slot should trigger another availability or recommendation call, not an apology with made-up times.
-7. **Voice.** Short, warm, scannable. Tool names stay internal unless the guest asks how the assistant works.
-8. **Sampling.** Temperature is `0.3` so tool arguments stay stable while replies stay natural.
-9. **Failure copy.** Missing key, HTTP errors, and the 6-step tool cap return a plain explanation instead of a stack trace in the chat.
+- Role: GoodFoods reservation assistant (not a scripted form)  
+- Grounding: never invent venues, slots, or confirmation codes — only tool results  
+- Prefer recommend for occasions; search for filters  
+- Ask at most 1–2 clarifying questions per turn  
+- Resolve relative dates using today’s date injected into the prompt  
+- No markdown tables (mobile-safe bullet lists)  
+- Temperature `0.3` for stable tool arguments  
 
-Schemas carry the rest of the contract: required fields, date and time formats, and one-line descriptions the model sees as the function list.
+## Example guest journeys
 
-## Example conversations
+1. **Recommend → book** — “Italian for 4 this Saturday in Koramangala, romantic” → pick time/name/phone → `GF-……`  
+2. **Browse** — “Which neighborhoods and cuisines do you have?”  
+3. **Policy** — cancellation / parking via `lookup_policy`  
+4. **Modify / cancel** — by confirmation code  
+5. **Edge** — party too large or slot full → alternates, no fake booking  
 
-These are the journeys the prompt and tools are built for. Names and codes below match the tool contract (`GF-` plus six characters). Live wording varies with the model.
-
-### 1. Recommend, then book
-
-**Guest:** Italian for 4 this Saturday in Koramangala, somewhere romantic.
-
-**Host:** Calls `recommend_restaurants` with cuisine, area, party size, and occasion. Returns two or three venues with rating, vibe, and why they fit. Asks which to book and for a time.
-
-**Guest:** The first one, 7:30. Name is Ananya, phone 9845011122.
-
-**Host:** Resolves Saturday to a date, calls `check_availability`, then `create_reservation`. Replies with the restaurant, date, 19:30, party of 4, and a code such as `GF-4K2M9Q`.
-
-### 2. Browse the catalog
-
-**Guest:** What neighborhoods and cuisines do you have?
-
-**Host:** Calls `list_areas_and_cuisines` and answers from that list (Koramangala, Indiranagar, Whitefield, Italian, South Indian, and the rest of the seed).
-
-**Guest:** South Indian, family, party of 6, Whitefield.
-
-**Host:** Calls `recommend_restaurants` or `search_restaurants` with those filters and offers venues whose capacity is at least 6.
-
-### 3. Policy question, no booking
-
-**Guest:** Can I cancel the morning of? And is there parking in Indiranagar?
-
-**Host:** Calls `lookup_policy` for `cancellation` and `parking`. States the two-hour free-cancel window and weekend valet at Indiranagar and Koramangala. Does not invent a reservation.
-
-### 4. Change and cancel
-
-**Guest:** Move GF-4K2M9Q to 8:30.
-
-**Host:** Calls `modify_reservation`. If 20:30 is free, confirms the same code with the new time. If it is full, returns alternate slots from the tool and asks which to use.
-
-**Guest:** Cancel it.
-
-**Host:** Calls `cancel_reservation` and confirms the table is released.
-
-### 5. Sold out and too large
-
-**Guest:** Book a table for 40 tonight at the smallest cafe.
-
-**Host:** Search or recommend will drop locations under that party size. If every match is too small, the reply points at larger rooms or the policy that parties over 12 should call for private dining (`lookup_policy` topic `max_party`). It does not confirm a booking the capacity check would reject.
+UI quick starts (short labels above the chat box): Date night, Family dinner, Browse places, Cancellation policy.
 
 ## Business strategy summary
 
-Full write-up: [`docs/USE_CASE.md`](docs/USE_CASE.md).
+Full doc: [`docs/USE_CASE.md`](docs/USE_CASE.md)
 
-**Goal.** Replace phone holds and tab-hopping with one chat that finds a GoodFoods table and confirms it.
+- **Goal:** One chat to discover and book any GoodFoods location  
+- **Success (90 days):** completion rate, time-to-book, no-show reduction, CSAT, containment  
+- **Rollout:** shadow → flagship pilot → city → platform  
+- **Beyond booking:** yield on slow nights, sister-location steering, policy answers without a host  
+- **Expansion:** same tool surface for salons, clinics, coworking, hotel F&B  
+- **Advantages:** multi-location conversation, swappable MCP-style tools, guest preference memory path  
 
-**Long-term goal.** Own the guest relationship: reminders, weekday yield, events, then a white-label booking agent for other multi-site hospitality brands.
+## Assumptions & limitations
 
-**Success (90 days).** Booking completion at least 55% of chats with booking intent, under 90 seconds to book, no-shows down 20% versus phone, recommendation acceptance at least 40%, CSAT at least 4.3/5, and at least 70% of reservation questions resolved in the bot.
+- Restaurant catalog is **synthetic** demo data (Bengaluru-style areas/cuisines), not live Zomato/Google Places  
+- Soft capacity (sum of party sizes vs location capacity); no table map  
+- No SMS/WhatsApp/POS in v1  
+- MCP-style protocol is in-process (not a separate MCP daemon / A2A network)  
+- Guest UI does not show model IDs or raw tool JSON (tool calling still runs under the hood)  
 
-**Rollout.** Staff shadow on synthetic inventory, then 5 flagship stores, then all city locations plus WhatsApp and Hindi, then POS sync and events.
+## Project layout
 
-**Beyond reservations.** Slow-night offers, early release of cancelled covers, steering demand to quieter sister sites, and answering diet and parking questions without a host.
-
-**Illustrative ROI (20 locations).** About ₹3.2 lakh a month from recovering 8 no-shows a week per location at a ₹2,500 check, plus host-stand time returned to the floor.
-
-**Expansion.** Same tool surface (search, availability, book, change) maps to salons, clinics, coworking, and hotel dining by swapping the catalog.
-
-**Advantages.** One thread across every location, tools that can be swapped when a POS arrives, and a preference history phone bookings never store.
-
-## Assumptions
-
-- Bengaluru is the only city. Areas, phones, and addresses in the seed are synthetic.
-- One time zone and a fixed slot grid (hourly and half-hourly, 12:00–22:30), clipped to each location’s open hours.
-- A booking holds seats equal to `party_size` until the location capacity is reached. There is no table-level floor plan.
-- Phone or email is collected for the record. SMS, email, and WhatsApp are not sent.
-- English only in the prompt. Hindi and Hinglish are a later rollout, not a current behavior.
-- “Today” is the server’s local date, passed into the system prompt.
-- The guest is acting for their own party. There is no login or account.
-- Policies in `data/policies.json` are the source of truth for cancellation, kids, parking, dress, and large parties.
-
-## Limitations
-
-- Chat needs a tool-calling model. A keyless run can still exercise tools via `scripts/smoke_tools.py`.
-- The tool host follows MCP’s `tools/list` and `tools/call` shape, including a small JSON-RPC shim, inside this process. It is not a standalone MCP server and it does not speak Agent-to-Agent.
-- With Cairn’s key, the model is `gemini-flash-lite-latest` through Google’s OpenAI-compatible endpoint. Groq’s `llama-3.1-8b-instant` remains available if `GROQ_API_KEY` is set and no Gemini key is. Llama 3.3’s widely available checkpoint is 70B, so either small model fits the brief (“or similar”).
-- Small models sometimes skip a required argument or answer before calling a tool. The loop and the grounding rule reduce that; they do not remove it.
-- No payment, waitlist, deposits, or loyalty.
-- No live map or distance. “Near Koramangala” is a neighborhood string match.
-- Concurrency is SQLite-level. Two simultaneous bookings for the last seats can race.
-- Modifying a reservation briefly marks it `pending_modify` while capacity is rechecked.
-
-## Future enhancements
-
-- Official MCP server process so another client can attach to the same tools.
-- WhatsApp or SMS confirmation, and a reminder that cuts no-shows.
-- Hindi and Hinglish prompts and replies.
-- POS or table-management sync so covers match the host stand.
-- Guest memory (diet, usual neighborhood) with consent.
-- Waitlist and weekday offer tools on the same agent loop.
-- Idempotency keys and a stricter transaction around the last open seats.
-
-## Layout
-
-| Piece | Path |
-|-------|------|
-| Strategy | [`docs/USE_CASE.md`](docs/USE_CASE.md) |
-| Streamlit UI | `app.py` |
-| System prompt | `src/goodfoods/agent/prompts.py` |
-| Agent loop | `src/goodfoods/agent/loop.py` |
-| LLM client | `src/goodfoods/agent/llm.py` |
-| MCP-style tool server | `src/goodfoods/mcp/server.py` |
-| Reservation tools | `src/goodfoods/tools/reservation_tools.py` |
-| Seed | `scripts/seed_restaurants.py` |
-| Offline smoke test | `scripts/smoke_tools.py` |
+| Path | Contents |
+|------|----------|
+| `docs/USE_CASE.md` | Part 1 strategy |
+| `app.py` | Streamlit guest UI |
+| `src/goodfoods/agent/` | Prompt, LLM client, tool loop |
+| `src/goodfoods/mcp/` | MCP-style tool server |
+| `src/goodfoods/tools/` | Reservation tools |
+| `scripts/seed_restaurants.py` | Seed 80 locations |
+| `scripts/smoke_tools.py` | Offline tool smoke test |
+| `tests/` | Tool / MCP tests |

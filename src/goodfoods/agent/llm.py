@@ -19,7 +19,7 @@ GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
 def _config() -> tuple[str, str, str]:
     """Resolve key, base URL, and model.
 
-    Explicit LLM_* wins. Otherwise a Gemini key (the one Cairn uses) talks to
+    Explicit LLM_* wins. Otherwise GEMINI_API_KEY / GOOGLE_API_KEY uses
     Google's OpenAI-compatible endpoint. Groq is the fallback when that is the
     only key present.
     """
@@ -72,8 +72,8 @@ class ChatLLM:
     ) -> dict[str, Any]:
         if not self.api_key:
             raise LLMError(
-                "No model key found. Set GEMINI_API_KEY (same key as Cairn), "
-                "GROQ_API_KEY, or LLM_API_KEY in .env."
+                "No model key found. Set LLM_API_KEY, GROQ_API_KEY, "
+                "or GEMINI_API_KEY in .env."
             )
 
         payload: dict[str, Any] = {
