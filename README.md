@@ -1,6 +1,7 @@
 # GoodFoods Reservation Agent
 
 Conversational AI for **GoodFoods**, a multi-location restaurant chain. Guests find, compare, and book tables by chat. Built end-to-end for the restaurant reservation challenge: business strategy + working agent (no LangChain).
+Here is the Video Link : https://www.loom.com/share/67a40379bf14473b9facc7de4bc24831
 
 ## Challenge requirements (what was asked)
 
